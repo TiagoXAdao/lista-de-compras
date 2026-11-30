@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Minha Lista de Compras</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700&family=Inter:wght@400;600&display=swap">
+<style>
+/* Layout: tela de app; título e progresso no topo, linhas finas, comprados embaixo */
+:root{--bg:#fff;--card:#fff;--fg:#1d211e;--muted:#6f7772;--line:#e8ebe9;--accent:#23a52f;--on:#fff;--warn:#a63c2b;--soft:#f2f4f3}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121513;--card:#121513;--fg:#edf0ee;--muted:#98a19b;--line:#272c29;--accent:#4ccc58;--on:#07160a;--warn:#f08b78;--soft:#1e2320;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121513;--card:#121513;--fg:#edf0ee;--muted:#98a19b;--line:#272c29;--accent:#4ccc58;--on:#07160a;--warn:#f08b78;--soft:#1e2320;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.4 Inter,system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding-block:24px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:1.4rem;margin:0}
+p{margin:0;color:var(--muted)}
+#resumo{font-size:.85rem;margin-top:2px}
+.barra{height:6px;border-radius:3px;background:var(--line);margin:14px 0}
+#progresso{height:100%;width:0;border-radius:3px;background:var(--accent);transition:width .25s}
+@media (prefers-reduced-motion:reduce){#progresso{transition:none}}
+form{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+input[type=text],select,button{font:inherit;color:inherit;background:var(--soft);border:1px solid transparent;border-radius:999px;padding:10px 14px;min-width:0}
+#nome{flex:1 1 100%}
+#qtd{flex:1 1 80px}
+#setor{flex:2 1 130px}
+button{cursor:pointer}
+.primary{background:var(--accent);color:var(--on);font-weight:600;flex:1 1 100px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+ol{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
+label{display:flex;align-items:center;gap:14px;flex:1;min-width:0;padding:11px 0;cursor:pointer}
+.nome{flex:1;min-width:0;overflow-wrap:anywhere}
+small{display:block;font-size:.75rem;color:var(--muted)}
+input[type=checkbox]{appearance:none;width:22px;height:22px;margin:0;border-radius:50%;border:2px solid #3b7ddd;display:grid;place-content:center;flex:none;cursor:pointer}
+input[type=checkbox]:checked{border-color:var(--accent);background:var(--accent)}
+input[type=checkbox]:checked::after{content:"";width:5px;height:10px;border:solid var(--on);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.done .nome,.done small,b{color:var(--muted)}
+b{font-size:.75rem;font-weight:400}
+.done b{color:var(--accent)}
+.icone{width:32px;height:32px;border-radius:50%;background:var(--soft);display:grid;place-content:center;flex:none}
+.done .icone{filter:grayscale(1);opacity:.6}
+.x{background:none;color:var(--muted);font-size:1.2rem;padding:4px 8px}
+.comprados{background:var(--soft)}
+.comprados li{padding-inline:8px}
+.comprados .icone{background:var(--bg)}
+li:not(.done){padding-inline:8px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.actions button.confirm{color:var(--warn);border-color:var(--warn)}
+#vazio{padding:32px 16px;text-align:center}
+#status{font-size:.8rem;margin-top:20px}
+</style>
+<main>
+  <h1>A comprar</h1>
+  <p id="resumo">Carregando…</p>
+  <div class="barra" aria-hidden="true"><div id="progresso"></div></div>
+  <form id="form">
+    <input type="text" id="nome" placeholder="O que precisa comprar?" aria-label="Item" maxlength="80" autocomplete="off" required>
+    <input type="text" id="qtd" placeholder="Qtd." aria-label="Quantidade" maxlength="20" autocomplete="off">
+    <select id="setor" aria-label="Setor"></select>
+    <button class="primary" id="add" disabled>Adicionar</button>
+  </form>
+  <div id="lista"></div>
+  <div class="actions">
+    <button type="button" id="copiar" hidden>Copiar o que falta</button>
+    <button type="button" id="limpar" hidden>Remover comprados</button>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<script>
+const SETORES=["Mercearia","Hortifrúti","Carnes","Frios e laticínios","Padaria","Bebidas","Limpeza","Higiene","Bebê","Outros"];
+const $=id=>document.getElementById(id);
+let itens=[],ref=null,fila=Promise.resolve();
+SETORES.forEach(s=>$("setor").add(new Option(s,s)));
+
+const ICONES=["🛒","🥬","🥩","🧀","🍞","🥤","🧽","🧴","🍼","📦"];
+function el(tag,props){return Object.assign(document.createElement(tag),props||{})}
+function render(){
+  const falta=itens.filter(i=>!i.ok),pego=itens.filter(i=>i.ok);
+  $("resumo").textContent=itens.length?`${falta.length} para comprar · ${pego.length} no carrinho`:"Sua lista está vazia.";
+  const box=$("lista");box.replaceChildren();
+  if(!itens.length)box.append(el("p",{id:"vazio",textContent:"Escreva o primeiro item acima e toque em Adicionar. Os itens aparecem aqui, um abaixo do outro."}));
+  [falta,pego].forEach((lista,n)=>{
+    if(!lista.length)return;
+    const ul=el("ol",{className:n?"comprados":""});
+    lista.forEach(i=>{
+      const li=el("li",{className:i.ok?"done":""}),lb=el("label"),cb=el("input",{type:"checkbox",checked:i.ok});
+      const sp=el("span",{className:"nome",textContent:i.nome});
+      sp.append(el("small",{textContent:[i.qtd,i.setor].filter(Boolean).join(" · ")}));
+      cb.onchange=()=>{i.ok=cb.checked;salvar()};
+      const x=el("button",{type:"button",className:"x",textContent:"×"});
+      x.setAttribute("aria-label","Remover "+i.nome);
+      x.onclick=()=>{itens=itens.filter(o=>o!==i);salvar()};
+      const flag=el("b",{textContent:i.ok?"True":"False"});
+      flag.setAttribute("aria-hidden","true");
+      const ic=el("span",{className:"icone",textContent:ICONES[SETORES.indexOf(i.setor)]||"📦"});
+      ic.setAttribute("aria-hidden","true");
+      lb.append(cb,sp,flag);li.append(lb,ic,x);ul.append(li);
+    });
+    box.append(ul);
+  });
+  $("progresso").style.width=(itens.length?100*pego.length/itens.length:0)+"%";
+  $("copiar").hidden=!falta.length;
+  $("limpar").hidden=!pego.length;
+}
+function salvar(){
+  render();
+  const copia=itens.map(i=>({...i}));
+  if(!ref){
+    try{localStorage.setItem("compras",JSON.stringify(copia))}
+    catch(e){$("status").textContent="Não foi possível salvar. A lista vai se perder ao fechar a página."}
+    return;
+  }
+  fila=fila.then(()=>ref.set({itens:copia})).then(()=>{$("status").textContent="Lista salva."})
+    .catch(()=>{$("status").textContent="Não foi possível salvar a última mudança. Verifique a conexão e tente de novo."});
+}
+$("form").onsubmit=e=>{
+  e.preventDefault();
+  const nome=$("nome").value.trim();
+  if(!nome)return;
+  itens.push({nome,qtd:$("qtd").value.trim(),setor:$("setor").value,ok:false});
+  $("nome").value="";$("qtd").value="";$("nome").focus();
+  salvar();
+};
+let timer;
+$("limpar").onclick=()=>{
+  const b=$("limpar");
+  const reset=()=>{clearTimeout(timer);b.textContent="Remover comprados";b.className=""};
+  if(b.className!=="confirm"){b.className="confirm";b.textContent="Toque de novo para remover";timer=setTimeout(reset,4000);return}
+  reset();itens=itens.filter(i=>!i.ok);salvar();
+};
+$("copiar").onclick=()=>{
+  const texto=itens.filter(i=>!i.ok).map(i=>"- "+i.nome+(i.qtd?" ("+i.qtd+")":"")).join("\n");
+  const falhou=()=>{$("status").textContent="Não foi possível copiar. Selecione e copie o texto: "+texto};
+  try{navigator.clipboard.writeText(texto).then(()=>{$("status").textContent="Lista copiada."},falhou)}catch(e){falhou()}
+};
+(async()=>{
+  try{
+    const [db,user]=await Promise.all([window.claude?.use("db"),window.claude?.use("user")]);
+    const id=db&&user?await user.id():null;
+    if(id){
+      const r=db.doc("data/users/"+id+"/compras");
+      const snap=await r.get();
+      ref=r;
+      if(snap.exists)itens=(snap.data().itens||[]).map(i=>({...i}));
+    }else{
+      itens=JSON.parse(localStorage.getItem("compras")||"[]");
+      $("status").textContent="A lista fica salva só neste navegador.";
+    }
+  }catch(e){
+    $("status").textContent="Não foi possível carregar a lista salva. Recarregue a página.";
+    $("resumo").textContent="";
+    return;
+  }
+  $("add").disabled=false;
+  render();
+})();
+</script>
